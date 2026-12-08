@@ -42,6 +42,11 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .ac.watch svg{filter:drop-shadow(0 0 4px #ffc400)}
 .wtip{background:#ffc400;color:#111;border:0;font:700 12px system-ui;padding:2px 6px;box-shadow:none}
 .wtip::before{display:none}
+#famous{position:fixed;left:10px;bottom:70px;z-index:1001;max-width:480px;padding:10px 12px;border-left:4px solid #ffc400;display:grid;gap:4px;max-height:35vh;overflow:auto}
+.fb-h{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.fb-h button{min-height:34px}
+.fb-i{text-align:left;min-height:38px;background:transparent;border:0;border-top:1px solid var(--line);border-radius:0;font-weight:400;padding:4px 0}
+.fb-i small{color:var(--mute)}
 #status{position:fixed;left:10px;bottom:22px;z-index:999;padding:6px 10px;font-size:13px;color:var(--mute);border-radius:999px}
 #status b{color:var(--ink)}
 #status .err{color:var(--mil)}
@@ -73,7 +78,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
  #filters .row{gap:6px 14px}
  .wform{grid-template-columns:1fr 1fr}
  .wform button{grid-column:span 2}
- #toasts{left:10px;right:10px;top:auto;bottom:80px;max-width:none}
+ #toasts{left:10px;right:10px;top:76px;max-width:none}
+ #famous{right:70px;bottom:78px}
  .bar button.opt{padding:0 9px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -122,6 +128,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
   <div class="note">Watched planes are tracked worldwide and checked every 45 seconds. A plane in the air doesn't mean its owner is aboard. Jets in privacy programs may not show up.</div>
 </div>
 <div id="toasts"></div>
+<div id="famous" class="card" hidden></div>
 
 <div id="status" class="card">Loading aircraft…</div>
 <aside id="panel" class="card" hidden></aside>
@@ -145,7 +152,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const dark = matchMedia('(prefers-color-scheme: dark)').matches;
 
 // ---- saved filters ----
-let F = {min:0, max:60000, hl:true, mil:false, ground:false, trails:false};
+let F = {min:0, max:60000, hl:true, mil:false, ground:false, trails:false, famous:true};
 try { Object.assign(F, JSON.parse(localStorage.getItem('skywatch-filters') || '{}')); } catch(e) {}
 const save = () => { try { localStorage.setItem('skywatch-filters', JSON.stringify(F)); } catch(e) {} };
 
@@ -233,7 +240,8 @@ function upsert(d, now){
   if (!p){ p = {hex:d.hex, trail:[]}; planes.set(d.hex, p); }
   p.d = d; p.lat = d.lat; p.lon = d.lon; p.last = now;
   p.t0 = now - (d.seen_pos ?? d.seen ?? 0) * 1000;
-  p.w = watchOf(d)?.name || null;
+  const fm = FAMOUS.find(f => f.id === (d.r || '').toUpperCase() || (f.hex && f.hex === d.hex));
+  p.w = watchOf(d)?.name || (F.famous && fm ? fm.name : null);
   const tr = p.trail, l = tr[tr.length - 1];
   if (!l || Math.abs(l[0] - d.lat) + Math.abs(l[1] - d.lon) > 0.002){ tr.push([d.lat, d.lon]); if (tr.length > 400) tr.shift(); }
   return p;
@@ -383,9 +391,58 @@ function wStatus(e){
   if (e.lastSeen) return `<div class="ws">Not transmitting · last seen ${ago(e.lastSeen)}</div>`;
   return `<div class="ws">${e.init ? 'Not seen since you added it' : 'Checking…'}</div>`;
 }
+// Famous people's jets as publicly reported (FAA registry / press). Owners change tails; a jet flying ≠ owner aboard.
+const FAMOUS = [
+  ['N628TS','Elon Musk','G650ER'], ['N8628','Elon Musk','G800'],
+  ['N11AF','Jeff Bezos','G700'], ['N756LB','Jeff Bezos','G650ER'],
+  ['N68885','Mark Zuckerberg','G650ER'], ['N757AF','Donald Trump','Boeing 757'],
+  ['N540W','Oprah Winfrey','G700'], ['N767CJ','Drake','Boeing 767'],
+  ['N1980K','Kim Kardashian','G650ER'], ['N810KJ','Kylie Jenner','Global 7500'],
+  ['N44440','Jay-Z & Beyoncé','Global 7500'], ['N1089','Dwayne Johnson','Global 7500'],
+  ['N900KS','Steven Spielberg','G650ER'], ['N138GL','George Lucas','G550'],
+  ['N378TP','Tyler Perry','Global 7500'], ['N305DG','Floyd Mayweather','Gulfstream IV'],
+  ['N424SK','50 Cent','Citation'], ['N688JC','Jackie Chan','Legacy 650']
+].map(([id, name, type]) => ({id, name, type}));
+try { const sv = JSON.parse(localStorage.getItem('skywatch-famous') || '{}'); for (const f of FAMOUS) Object.assign(f, sv[f.id] || {}); } catch(e) {}
+const saveFamous = () => { try { const o = {}; for (const f of FAMOUS) o[f.id] = {hex:f.hex, state:f.state, lastSeen:f.lastSeen, alt:f.alt, lat:f.lat, lon:f.lon, init:f.init}; localStorage.setItem('skywatch-famous', JSON.stringify(o)); } catch(e) {} };
+let fTimer = null, bannerHidden = '';
+async function pollFamous(){
+  clearTimeout(fTimer);
+  if (F.famous){
+    try {
+      const r = await fetch(via('https://api.adsb.lol/v2/reg/' + FAMOUS.map(f => f.id).join(',')));
+      if (r.ok){
+        const ac = (await r.json()).ac || [], now = Date.now(), byReg = {};
+        for (const d of ac) if (d.r) byReg[d.r.toUpperCase()] = d;
+        for (const f of FAMOUS){
+          const d = byReg[f.id], prev = f.state; let st = 'off';
+          if (d){ f.hex = d.hex; f.lastSeen = now; f.alt = alt(d); st = onGround(d) ? 'ground' : 'air'; if (d.lat != null){ f.lat = d.lat; f.lon = d.lon; upsert(d, now); } }
+          else if (f.lastSeen && now - f.lastSeen < 180000) st = prev;
+          if (f.init && prev && prev !== st) alertChange(f, prev, st);
+          f.state = st; f.init = true;
+        }
+        saveFamous(); render(); renderWatch();
+      }
+    } catch(e) {}
+  }
+  renderBanner();
+  fTimer = setTimeout(pollFamous, 60000);
+}
+function renderBanner(){
+  const up = F.famous ? FAMOUS.filter(f => f.state === 'air') : [];
+  const key = up.map(f => f.id).join();
+  const b = $('famous');
+  if (!up.length || key === bannerHidden){ b.hidden = true; return; }
+  b.hidden = false;
+  b.innerHTML = `<div class="fb-h"><b>Famous jets in the air now</b><button id="fbx">Hide</button></div>`
+    + up.map(f => `<button class="fb-i" data-f="${esc(f.id)}"><b>${esc(f.name)}</b> <small>${esc(f.type)} · ${esc(f.id)}${f.alt != null ? ' · ' + f.alt.toLocaleString() + ' ft' : ''}</small></button>`).join('');
+}
+$('famous').addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  if (b.id === 'fbx'){ bannerHidden = FAMOUS.filter(f => f.state === 'air').map(f => f.id).join(); renderBanner(); return; }
+  const f = FAMOUS.find(x => x.id === b.dataset.f); if (f) focusWatch(f);
+});
 const SUGGEST = [
-  ['N628TS','Elon Musk G650ER'],['N8628','Elon Musk G800'],
-  ['N11AF','Jeff Bezos G700'],['N756LB','Jeff Bezos G650ER'],
   ['3ea12c','German govt A350 Konrad Adenauer'],
   ['adfdf8','Air Force One 28000'],['adfdf9','Air Force One 29000'],
   ['73-1676','Doomsday plane E-4B'],
@@ -397,6 +454,8 @@ function renderWatch(){
   $('wlist').innerHTML = W.length ? W.map((e, i) => `<div class="wrow"><div><b>${esc(e.name || e.id)}</b> <small>${esc(e.id)}</small>${wStatus(e)}</div>
     <button data-show="${i}" ${e.lat == null ? 'disabled' : ''}>Show</button><button data-del="${i}" aria-label="Remove ${esc(e.name || e.id)}">Remove</button></div>`).join('')
     : '<p class="note">Nothing watched yet. Add a tail number above, or tap a plane and choose "Add to watchlist".</p>';
+  $('wlist').innerHTML += `<div class="whead" style="margin-top:12px"><b>Famous jets</b><label class="note"><input type="checkbox" id="ffam" ${F.famous ? 'checked' : ''}> Track automatically</label></div>`
+    + FAMOUS.map(f => `<div class="wrow"><div><b>${esc(f.name)}</b> <small>${esc(f.type)} · ${esc(f.id)}</small>${F.famous ? wStatus(f) : ''}</div><span></span><button data-fshow="${esc(f.id)}" ${f.lat == null ? 'disabled' : ''}>Show</button></div>`).join('');
   const left = SUGGEST.filter(x => !W.some(e => e.id === x.id));
   if (left.length) $('wlist').innerHTML += `<div class="whead" style="margin-top:12px"><b>Suggestions</b><button data-all="1">Add all</button></div>`
     + left.map(x => `<div class="wrow"><div><b>${esc(x.name)}</b> <small>${esc(x.id)}</small></div><span></span><button data-sug="${esc(x.id)}">Add</button></div>`).join('');
@@ -459,6 +518,7 @@ $('wform').addEventListener('submit', ev => {
 $('wlist').addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b) return;
   if (b.dataset.show != null) focusWatch(W[+b.dataset.show]);
+  if (b.dataset.fshow != null) focusWatch(FAMOUS.find(f => f.id === b.dataset.fshow));
   if (b.dataset.sug != null || b.dataset.all != null){
     for (const x of SUGGEST) if (b.dataset.all != null || x.id === b.dataset.sug) addWatch(x.id, x.name);
     saveW(); renderWatch(); wBusy = false; pollWatch(); return;
@@ -469,8 +529,15 @@ $('wlist').addEventListener('click', ev => {
     saveW(); renderWatch(); render();
   }
 });
+$('wlist').addEventListener('change', ev => {
+  if (ev.target.id !== 'ffam') return;
+  F.famous = ev.target.checked; save();
+  for (const p of planes.values()){ const fm = FAMOUS.find(f => f.hex === p.hex); if (fm && !watchOf(p.d)){ p.w = F.famous ? fm.name : null; p.key = ''; } }
+  render(); renderWatch(); pollFamous();
+});
 renderWatch();
 pollWatch();
+pollFamous();
 let mt = null;
 map.on('moveend', () => { clearTimeout(mt); mt = setTimeout(poll, 600); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });

@@ -28,6 +28,20 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .row{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
 .legend{height:10px;border-radius:5px;background:linear-gradient(90deg,#8a8f98 0 6%,hsl(30 85% 50%) 6%,hsl(90 85% 45%),hsl(150 85% 45%),hsl(210 85% 50%),hsl(270 85% 55%))}
 .ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
+#watch{position:fixed;top:72px;left:10px;right:10px;max-width:560px;z-index:1001;padding:12px;display:grid;gap:10px;max-height:70vh;overflow:auto}
+.whead{display:flex;justify-content:space-between;align-items:center;font-size:17px}
+.wform{display:grid;grid-template-columns:1fr 1fr auto;gap:6px}
+.wform input{font:16px system-ui,sans-serif;padding:10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink)}
+.wrow{display:grid;grid-template-columns:1fr auto auto;gap:6px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.wrow small{color:var(--mute)}
+.ws{font-size:13px;color:var(--mute)}
+.ws.air{color:#ffb000;font-weight:600}
+.wrow button{min-height:40px;padding:0 10px}
+#toasts{position:fixed;top:72px;right:10px;z-index:1003;display:grid;gap:6px;max-width:360px}
+.toast{padding:10px 12px;display:flex;gap:10px;align-items:center;border-left:4px solid #ffb000}
+.ac.watch svg{filter:drop-shadow(0 0 4px #ffc400)}
+.wtip{background:#ffc400;color:#111;border:0;font:700 12px system-ui;padding:2px 6px;box-shadow:none}
+.wtip::before{display:none}
 #status{position:fixed;left:10px;bottom:22px;z-index:999;padding:6px 10px;font-size:13px;color:var(--mute);border-radius:999px}
 #status b{color:var(--ink)}
 #status .err{color:var(--mil)}
@@ -57,6 +71,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
  #status{bottom:34px;right:70px;font-size:12px}
  #filters{padding:10px 12px;gap:8px;font-size:14px;max-height:60vh;overflow:auto}
  #filters .row{gap:6px 14px}
+ .wform{grid-template-columns:1fr 1fr}
+ .wform button{grid-column:span 2}
+ #toasts{left:10px;right:10px;top:auto;bottom:80px;max-width:none}
  .bar button.opt{padding:0 9px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -68,7 +85,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 <div class="bar card">
   <input id="q" type="search" placeholder="Search flight, reg, type…" autocomplete="off" aria-label="Search aircraft">
   <button id="fbtn" class="opt" aria-expanded="false">Filters</button>
-  <button id="me" class="opt" title="Center on my location">Me</button>
+  <button id="wbtn" class="opt" aria-expanded="false">Watch</button>
   <button id="home" class="opt" title="Center on Bad Griesbach">Home</button>
 </div>
 <div id="results" class="card" hidden></div>
@@ -91,8 +108,20 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
     <div class="ticks"><span>ground</span><span>10k</span><span>20k</span><span>30k</span><span>40k+ ft</span></div>
   </div>
   <div class="note">Trails build up while the page is open. Routes come from a free public database and can be missing or out of date.</div>
-  <button id="fdone">Done</button>
+  <div class="row"><button id="me">Center map on my location</button><button id="fdone">Done</button></div>
 </div>
+
+<div id="watch" class="card" hidden>
+  <div class="whead"><b>Watchlist</b><button id="wclose">Done</button></div>
+  <form id="wform" class="wform">
+    <input id="wreg" placeholder="Tail number, e.g. N628TS" autocomplete="off" autocapitalize="characters" aria-label="Tail number or hex code">
+    <input id="wname" placeholder="Name (optional)" autocomplete="off" aria-label="Name">
+    <button type="submit">Add</button>
+  </form>
+  <div id="wlist"></div>
+  <div class="note">Watched planes are tracked worldwide and checked every 45 seconds. A plane in the air doesn't mean its owner is aboard. Jets in privacy programs may not show up.</div>
+</div>
+<div id="toasts"></div>
 
 <div id="status" class="card">Loading aircraft…</div>
 <aside id="panel" class="card" hidden></aside>
@@ -133,6 +162,13 @@ const planes = new Map();   // hex -> {hex,d,lat,lon,t0,last,trail,m,line,key}
 const routes = {}, acinfo = {};
 let sel = null, qv = '', srcIdx = 0, lastOk = 0, lastErr = '', busy = false, timer = null, meDot = null;
 
+// ---- watchlist state ----
+let W = [];   // [{id, name, hex, state:'air'|'ground'|'off', lastSeen, alt, lat, lon, init}]
+try { W = JSON.parse(localStorage.getItem('skywatch-watch') || '[]'); } catch(e) {}
+const saveW = () => { try { localStorage.setItem('skywatch-watch', JSON.stringify(W)); } catch(e) {} };
+let wBusy = false, wTimer = null;
+const watchOf = d => W.find(e => (e.hex && e.hex === d.hex) || e.id.toUpperCase() === (d.r || '').toUpperCase() || e.id.toLowerCase() === d.hex);
+
 // ---- helpers ----
 const onGround = d => d.alt_baro === 'ground';
 const alt = d => onGround(d) ? 0 : (typeof d.alt_baro === 'number' ? d.alt_baro : (d.alt_geom ?? null));
@@ -151,13 +187,15 @@ function pos(p){
   return [p.lat + Math.cos(r) * nm / 60, p.lon + Math.sin(r) * nm / 60 / Math.cos(p.lat * Math.PI / 180)];
 }
 function icon(p, s){
-  const d = p.d, m = isMil(d) && F.hl, z = s ? 34 : (onGround(d) ? 18 : 24);
+  const d = p.d, m = isMil(d) && F.hl, w = !!p.w, z = s ? 34 : w ? 30 : (onGround(d) ? 18 : 24);
   const rot = Math.round(d.track ?? d.true_heading ?? 0);
-  return L.divIcon({className:'ac' + (m ? ' mil' : '') + (s ? ' sel' : ''), iconSize:[z,z], iconAnchor:[z/2,z/2],
-    html:`<svg viewBox="0 0 24 24" width="${z}" height="${z}" style="transform:rotate(${rot}deg)"><path d="${PATH}" fill="${color(d)}" stroke="${m ? '#ff2d2d' : 'rgba(0,0,0,.6)'}" stroke-width="${m ? 1.6 : .8}"/></svg>`});
+  const stroke = w ? '#ffc400' : m ? '#ff2d2d' : 'rgba(0,0,0,.6)', sw = w ? 2 : m ? 1.6 : .8;
+  return L.divIcon({className:'ac' + (m ? ' mil' : '') + (w ? ' watch' : '') + (s ? ' sel' : ''), iconSize:[z,z], iconAnchor:[z/2,z/2],
+    html:`<svg viewBox="0 0 24 24" width="${z}" height="${z}" style="transform:rotate(${rot}deg)"><path d="${PATH}" fill="${color(d)}" stroke="${stroke}" stroke-width="${sw}"/></svg>`});
 }
 function visible(p){
   const d = p.d, a = alt(d) ?? 0;
+  if (p.w && !qv) return true;
   if (F.ground && onGround(d)) return false;
   if (F.mil && !isMil(d)) return false;
   if (!onGround(d) && (a < F.min || a > F.max)) return false;
@@ -189,17 +227,20 @@ async function poll(){
   busy = false;
   timer = setTimeout(poll, POLL_MS);
 }
+function upsert(d, now){
+  if (d.lat == null || d.lon == null || !d.hex) return null;
+  let p = planes.get(d.hex);
+  if (!p){ p = {hex:d.hex, trail:[]}; planes.set(d.hex, p); }
+  p.d = d; p.lat = d.lat; p.lon = d.lon; p.last = now;
+  p.t0 = now - (d.seen_pos ?? d.seen ?? 0) * 1000;
+  p.w = watchOf(d)?.name || null;
+  const tr = p.trail, l = tr[tr.length - 1];
+  if (!l || Math.abs(l[0] - d.lat) + Math.abs(l[1] - d.lon) > 0.002){ tr.push([d.lat, d.lon]); if (tr.length > 400) tr.shift(); }
+  return p;
+}
 function ingest(list){
   const now = Date.now();
-  for (const d of list){
-    if (d.lat == null || d.lon == null || !d.hex) continue;
-    let p = planes.get(d.hex);
-    if (!p){ p = {hex:d.hex, trail:[]}; planes.set(d.hex, p); }
-    p.d = d; p.lat = d.lat; p.lon = d.lon; p.last = now;
-    p.t0 = now - (d.seen_pos ?? d.seen ?? 0) * 1000;
-    const tr = p.trail, l = tr[tr.length - 1];
-    if (!l || Math.abs(l[0] - d.lat) + Math.abs(l[1] - d.lon) > 0.002){ tr.push([d.lat, d.lon]); if (tr.length > 400) tr.shift(); }
-  }
+  for (const d of list) upsert(d, now);
   for (const [hex, p] of planes){
     if (now - p.last > 60000){ if (p.m) map.removeLayer(p.m); if (p.line) map.removeLayer(p.line); planes.delete(hex); if (sel === hex) closePanel(); }
   }
@@ -211,13 +252,15 @@ function render(){
   for (const p of planes.values()){
     const s = sel === p.hex, v = visible(p) || s;
     if (!v){ if (p.m && map.hasLayer(p.m)) map.removeLayer(p.m); if (p.line && map.hasLayer(p.line)) map.removeLayer(p.line); continue; }
-    const key = color(p.d) + isMil(p.d) + F.hl + s + Math.round((p.d.track ?? 0) / 4) + onGround(p.d);
+    const key = color(p.d) + isMil(p.d) + F.hl + s + Math.round((p.d.track ?? 0) / 4) + onGround(p.d) + p.w;
     if (!p.m){
       p.m = L.marker(pos(p), {icon:icon(p, s), keyboard:false}).on('click', e => { L.DomEvent.stop(e); select(p.hex); });
       p.key = key;
     } else if (p.key !== key){ p.m.setIcon(icon(p, s)); p.key = key; }
+    if (p.w && p.tip !== p.w){ p.m.unbindTooltip(); p.m.bindTooltip(p.w, {permanent:true, direction:'right', offset:[14,0], className:'wtip'}); p.tip = p.w; }
+    if (!p.w && p.tip){ p.m.unbindTooltip(); p.tip = null; }
     if (!map.hasLayer(p.m)) p.m.addTo(map);
-    p.m.setZIndexOffset(s ? 1000 : isMil(p.d) ? 500 : 0);
+    p.m.setZIndexOffset(s ? 1000 : p.w ? 800 : isMil(p.d) ? 500 : 0);
     if ((F.trails || s) && p.trail.length > 0){
       const pts = p.trail.concat([pos(p)]);
       if (!p.line) p.line = L.polyline(pts, {weight: s ? 3 : 2, opacity:.85, interactive:false});
@@ -234,6 +277,7 @@ function status(){
   const ago = lastOk ? Math.round((Date.now() - lastOk) / 1000) : null;
   if (!PROXY && !lastOk){ $('status').innerHTML = '<span class="err">Relay not set up yet: the plane feeds block direct access.</span>'; return; }
   $('status').innerHTML = (lastOk ? `<b>${n}</b> aircraft · <b>${m}</b> military · ${ago}s ago · ${esc(SOURCES[srcIdx].name)}` : 'Loading aircraft…')
+    + (W.length ? ` · <b>${W.filter(e => e.state === 'air').length}</b> watched airborne` : '')
     + (lastErr ? ` <span class="err">· feed error (${esc(lastErr)})</span>` : '');
 }
 setInterval(() => {
@@ -305,8 +349,10 @@ function fillPanel(p){
     ${route}
     ${ac?.url_photo_thumbnail ? `<img src="${esc(ac.url_photo_thumbnail)}" alt="Photo of this aircraft" loading="lazy">` : ''}
     <dl>${rows.map(([k, v, raw]) => `<dt>${k}</dt><dd>${raw ? v : esc(v)}</dd>`).join('')}</dl>
+    ${p.w ? `<p class="note">On your watchlist as <b>${esc(p.w)}</b>.</p>` : '<p><button id="pwatch">Add to watchlist</button></p>'}
     <a href="https://globe.adsb.lol/?icao=${encodeURIComponent(p.hex)}" target="_blank" rel="noopener">Full flight history on adsb.lol</a>`;
   $('pclose').onclick = closePanel;
+  if ($('pwatch')) $('pwatch').onclick = () => { openWatch(); $('wreg').value = d.r || p.hex; $('wname').focus(); };
 }
 
 // ---- controls ----
@@ -316,7 +362,7 @@ $('fhl').checked = F.hl; $('fmil').checked = F.mil; $('fground').checked = F.gro
 const upd = () => { F.min = +amin.value; F.max = +amax.value; F.hl = $('fhl').checked; F.mil = $('fmil').checked; F.ground = $('fground').checked; F.trails = $('ftrails').checked;
   for (const p of planes.values()) p.key = ''; save(); render(); status(); };
 ['amin','amax','fhl','fmil','fground','ftrails'].forEach(id => $(id).addEventListener('change', upd));
-$('fbtn').onclick = () => { const f = $('filters'); f.hidden = !f.hidden; $('fbtn').setAttribute('aria-expanded', String(!f.hidden)); $('results').hidden = true; };
+$('fbtn').onclick = () => { const f = $('filters'); f.hidden = !f.hidden; $('watch').hidden = true; $('fbtn').setAttribute('aria-expanded', String(!f.hidden)); $('results').hidden = true; };
 $('fdone').onclick = () => { $('filters').hidden = true; $('fbtn').setAttribute('aria-expanded', 'false'); };
 $('home').onclick = () => map.setView(HOME, 8);
 $('me').onclick = () => {
@@ -327,7 +373,87 @@ $('me').onclick = () => {
     map.setView(ll, 9);
   }, () => { lastErr = 'location permission denied'; status(); });
 };
-map.on('click', () => { if (sel) closePanel(); $('filters').hidden = true; });
+map.on('click', () => { if (sel) closePanel(); $('filters').hidden = true; $('watch').hidden = true; });
+
+// ---- watchlist ----
+function ago(t){ const s = (Date.now() - t) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 172800 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; }
+function wStatus(e){
+  if (e.state === 'air') return `<div class="ws air">Airborne · ${e.alt != null ? e.alt.toLocaleString() + ' ft' : 'altitude unknown'}</div>`;
+  if (e.state === 'ground') return '<div class="ws">On the ground, transponder on</div>';
+  if (e.lastSeen) return `<div class="ws">Not transmitting · last seen ${ago(e.lastSeen)}</div>`;
+  return `<div class="ws">${e.init ? 'Not seen since you added it' : 'Checking…'}</div>`;
+}
+function renderWatch(){
+  $('wlist').innerHTML = W.length ? W.map((e, i) => `<div class="wrow"><div><b>${esc(e.name || e.id)}</b> <small>${esc(e.id)}</small>${wStatus(e)}</div>
+    <button data-show="${i}" ${e.lat == null ? 'disabled' : ''}>Show</button><button data-del="${i}" aria-label="Remove ${esc(e.name || e.id)}">Remove</button></div>`).join('')
+    : '<p class="note">Nothing watched yet. Add a tail number above, or tap a plane and choose "Add to watchlist".</p>';
+}
+function focusWatch(e){
+  $('watch').hidden = true;
+  const p = e.hex && planes.get(e.hex);
+  if (p){ map.setView(pos(p), Math.max(map.getZoom(), 8)); select(p.hex); }
+  else if (e.lat != null) map.setView([e.lat, e.lon], 8);
+}
+function toast(msg, e){
+  const t = document.createElement('div'); t.className = 'toast card';
+  t.innerHTML = `<span>${esc(msg)}</span><button>Show</button>`;
+  t.querySelector('button').onclick = () => { focusWatch(e); t.remove(); };
+  $('toasts').appendChild(t); setTimeout(() => t.remove(), 15000);
+}
+function alertChange(e, prev, st){
+  const n = e.name || e.id;
+  const msg = st === 'air' ? (prev === 'ground' ? `${n} just took off` : `${n} is airborne`)
+    : st === 'ground' ? (prev === 'air' ? `${n} has landed` : `${n} is on the ground with its transponder on`)
+    : prev === 'air' ? `${n}: signal lost (probably landed or out of coverage)` : null;
+  if (msg) toast(msg, e);
+}
+async function pollWatch(){
+  if (wBusy) return; wBusy = true; clearTimeout(wTimer);
+  for (const e of [...W]){
+    const isHex = /^[0-9a-f]{6}$/i.test(e.id);
+    const u = `https://api.adsb.lol/v2/${isHex ? 'hex/' + e.id.toLowerCase() : 'reg/' + encodeURIComponent(e.id)}`;
+    let d = null;
+    try {
+      const r = await fetch(via(u)); if (!r.ok) continue;
+      const j = await r.json(); const ac = j.ac || [];
+      d = ac.find(a => a.lat != null) || ac[0] || null;
+    } catch(err){ continue; }
+    const now = Date.now(), prev = e.state;
+    let st = 'off';
+    if (d){
+      e.hex = d.hex; e.lastSeen = now; e.alt = alt(d); st = onGround(d) ? 'ground' : 'air';
+      if (d.lat != null){ e.lat = d.lat; e.lon = d.lon; upsert(d, now); }
+    } else if (e.lastSeen && now - e.lastSeen < 180000) st = prev;   // short gaps don't count
+    if (e.init && prev && prev !== st) alertChange(e, prev, st);
+    e.state = st; e.init = true;
+  }
+  saveW(); render(); renderWatch(); status();
+  wBusy = false;
+  wTimer = setTimeout(pollWatch, 45000);
+}
+function openWatch(){ $('watch').hidden = false; $('filters').hidden = true; $('results').hidden = true; renderWatch(); }
+$('wbtn').onclick = () => $('watch').hidden ? openWatch() : ($('watch').hidden = true);
+$('wclose').onclick = () => { $('watch').hidden = true; };
+$('wform').addEventListener('submit', ev => {
+  ev.preventDefault();
+  let id = $('wreg').value.trim().replace(/\s+/g, '');
+  if (!id) return;
+  id = /^[0-9a-f]{6}$/i.test(id) ? id.toLowerCase() : id.toUpperCase();
+  if (!W.some(e => e.id === id)) W.push({id, name:$('wname').value.trim() || id});
+  $('wreg').value = ''; $('wname').value = '';
+  saveW(); renderWatch(); wBusy = false; pollWatch();
+});
+$('wlist').addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  if (b.dataset.show != null) focusWatch(W[+b.dataset.show]);
+  if (b.dataset.del != null){
+    const [e] = W.splice(+b.dataset.del, 1);
+    for (const p of planes.values()) if (p.hex === e.hex || (p.d.r || '').toUpperCase() === e.id){ p.w = null; p.key = ''; }
+    saveW(); renderWatch(); render();
+  }
+});
+renderWatch();
+pollWatch();
 let mt = null;
 map.on('moveend', () => { clearTimeout(mt); mt = setTimeout(poll, 600); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });

@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skywatch – live planes</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--panel:rgba(255,255,255,.94);--ink:#15171a;--mute:#5d636c;--line:rgba(0,0,0,.12);--acc:#ff4f00;--mil:#ff2d2d;--chip:#eef0f3}
+@media(prefers-color-scheme:dark){:root{--panel:rgba(27,30,36,.94);--ink:#e9ebee;--mute:#9aa1ab;--line:rgba(255,255,255,.14);--chip:#2a2e36}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink)}
+#map{position:fixed;inset:0;background:#aab}
+.card{background:var(--panel);backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.18)}
+.bar{position:fixed;top:10px;left:10px;right:10px;max-width:560px;z-index:1000;display:flex;gap:6px;padding:6px}
+.bar input{flex:1;font:16px system-ui,sans-serif;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink)}
+button{font:600 14px system-ui,sans-serif;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--chip);color:var(--ink);cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#results{position:fixed;top:72px;left:10px;right:10px;max-width:560px;z-index:1001;padding:4px;max-height:50vh;overflow:auto}
+#results div{padding:10px 12px;border-radius:8px;cursor:pointer;display:flex;justify-content:space-between;gap:8px}
+#results div:hover{background:var(--chip)}
+#results small{color:var(--mute)}
+#filters{position:fixed;top:72px;left:10px;right:10px;max-width:560px;z-index:1001;padding:14px;display:grid;gap:12px}
+#filters label{display:flex;align-items:center;gap:8px}
+#filters input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+#filters select{font:16px system-ui;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--chip);color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.legend{height:10px;border-radius:5px;background:linear-gradient(90deg,#8a8f98 0 6%,hsl(30 85% 50%) 6%,hsl(90 85% 45%),hsl(150 85% 45%),hsl(210 85% 50%),hsl(270 85% 55%))}
+.ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
+#status{position:fixed;left:10px;bottom:22px;z-index:999;padding:6px 10px;font-size:13px;color:var(--mute);border-radius:999px}
+#status b{color:var(--ink)}
+#status .err{color:var(--mil)}
+.ac svg{display:block;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.45))}
+.ac.mil svg{filter:drop-shadow(0 0 3px var(--mil))}
+.ac.sel svg{filter:drop-shadow(0 0 5px var(--acc))}
+#panel{position:fixed;z-index:1002;right:10px;top:10px;bottom:10px;width:350px;overflow:auto;padding:16px}
+#panel h2{margin:0;font-size:28px;line-height:1.1;letter-spacing:-.01em}
+#panel .sub{color:var(--mute);margin:2px 0 10px}
+#panel .route{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;padding:12px;border-radius:10px;background:var(--chip);margin:10px 0}
+#panel .route .ap{font:700 22px system-ui}
+#panel .route .city{font-size:12px;color:var(--mute)}
+#panel .route .to{text-align:right}
+#panel dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:10px 0}
+#panel dt{color:var(--mute)}
+#panel dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#panel img{width:100%;border-radius:10px;display:block;margin:8px 0;aspect-ratio:16/9;object-fit:cover;background:var(--chip)}
+.badge{display:inline-block;font:700 12px system-ui;padding:3px 8px;border-radius:999px;background:var(--mil);color:#fff;margin-left:6px;vertical-align:middle}
+.emg{color:var(--mil);font-weight:700}
+.close{position:absolute;top:10px;right:10px;min-height:36px}
+.note{font-size:12px;color:var(--mute)}
+#panel a{color:var(--acc)}
+.leaflet-control-attribution{font-size:10px}
+@media(max-width:700px){
+ #panel{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:52vh}
+ #status{bottom:auto;top:76px}
+ .bar button.opt{padding:0 9px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="bar card">
+  <input id="q" type="search" placeholder="Search flight, reg, type…" autocomplete="off" aria-label="Search aircraft">
+  <button id="fbtn" class="opt" aria-expanded="false">Filters</button>
+  <button id="me" class="opt" title="Center on my location">Me</button>
+  <button id="home" class="opt" title="Center on Bad Griesbach">Home</button>
+</div>
+<div id="results" class="card" hidden></div>
+
+<div id="filters" class="card" hidden>
+  <div class="row">
+    <label>Altitude from
+      <select id="amin"><option value="0">0 ft</option><option value="5000">5,000</option><option value="10000">10,000</option><option value="20000">20,000</option><option value="30000">30,000</option></select></label>
+    <label>to
+      <select id="amax"><option value="5000">5,000</option><option value="10000">10,000</option><option value="20000">20,000</option><option value="30000">30,000</option><option value="60000">any</option></select></label>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="fhl"> Highlight military</label>
+    <label><input type="checkbox" id="fmil"> Military only</label>
+    <label><input type="checkbox" id="fground"> Hide planes on ground</label>
+    <label><input type="checkbox" id="ftrails"> Trails for all planes</label>
+  </div>
+  <div>
+    <div class="legend"></div>
+    <div class="ticks"><span>ground</span><span>10k</span><span>20k</span><span>30k</span><span>40k+ ft</span></div>
+  </div>
+  <div class="note">Trails build up while the page is open. Routes come from a free public database and can be missing or out of date.</div>
+</div>
+
+<div id="status" class="card">Loading aircraft…</div>
+<aside id="panel" class="card" hidden></aside>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const HOME = [48.451, 13.191];           // Bad Griesbach im Rottal
+const POLL_MS = 8000;
+const SOURCES = [
+  {name:'adsb.lol',        url:(la,lo,r)=>`https://api.adsb.lol/v2/lat/${la}/lon/${lo}/dist/${r}`},
+  {name:'adsb.fi',         url:(la,lo,r)=>`https://opendata.adsb.fi/api/v2/lat/${la}/lon/${lo}/dist/${r}`},
+  {name:'airplanes.live',  url:(la,lo,r)=>`https://api.airplanes.live/v2/point/${la}/${lo}/${r}`}
+];
+const PATH = 'M12 1.5c.9 0 1.4.9 1.4 2V9l8 4.8v2.1l-8-2.5v5l2.3 1.7v1.6L12 20.9l-3.7.8v-1.6l2.3-1.7v-5l-8 2.5v-2.1l8-4.8V3.5c0-1.1.5-2 1.4-2z';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+
+// ---- saved filters ----
+let F = {min:0, max:60000, hl:true, mil:false, ground:false, trails:false};
+try { Object.assign(F, JSON.parse(localStorage.getItem('skywatch-filters') || '{}')); } catch(e) {}
+const save = () => { try { localStorage.setItem('skywatch-filters', JSON.stringify(F)); } catch(e) {} };
+
+// ---- map ----
+const map = L.map('map', {zoomControl:false, worldCopyJump:true}).setView(HOME, 8);
+L.control.zoom({position:'bottomright'}).addTo(map);
+L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark ? 'dark_all' : 'rastertiles/voyager'}/{z}/{x}/{y}{r}.png`, {
+  subdomains:'abcd', maxZoom:19,
+  attribution:'© OpenStreetMap contributors © CARTO · Aircraft: adsb.lol / adsb.fi / airplanes.live · Routes: adsbdb'
+}).addTo(map);
+
+// ---- state ----
+const planes = new Map();   // hex -> {hex,d,lat,lon,t0,last,trail,m,line,key}
+const routes = {}, acinfo = {};
+let sel = null, qv = '', srcIdx = 0, lastOk = 0, lastErr = '', busy = false, timer = null, meDot = null;
+
+// ---- helpers ----
+const onGround = d => d.alt_baro === 'ground';
+const alt = d => onGround(d) ? 0 : (typeof d.alt_baro === 'number' ? d.alt_baro : (d.alt_geom ?? null));
+const isMil = d => (d.dbFlags & 1) === 1;
+const cs = d => (d.flight || '').trim();
+function color(d){
+  if (onGround(d)) return '#8a8f98';
+  const a = alt(d); if (a == null) return '#9aa';
+  const h = 30 + Math.min(Math.max(a,0),40000) / 40000 * 240;
+  return `hsl(${h|0} 85% ${dark ? 58 : 46}%)`;
+}
+function pos(p){
+  const d = p.d;
+  if (onGround(d) || !d.gs || d.track == null) return [p.lat, p.lon];
+  const dt = Math.min(30, (Date.now() - p.t0) / 1000), nm = d.gs * dt / 3600, r = d.track * Math.PI / 180;
+  return [p.lat + Math.cos(r) * nm / 60, p.lon + Math.sin(r) * nm / 60 / Math.cos(p.lat * Math.PI / 180)];
+}
+function icon(p, s){
+  const d = p.d, m = isMil(d) && F.hl, z = s ? 34 : (onGround(d) ? 18 : 24);
+  const rot = Math.round(d.track ?? d.true_heading ?? 0);
+  return L.divIcon({className:'ac' + (m ? ' mil' : '') + (s ? ' sel' : ''), iconSize:[z,z], iconAnchor:[z/2,z/2],
+    html:`<svg viewBox="0 0 24 24" width="${z}" height="${z}" style="transform:rotate(${rot}deg)"><path d="${PATH}" fill="${color(d)}" stroke="${m ? '#ff2d2d' : 'rgba(0,0,0,.6)'}" stroke-width="${m ? 1.6 : .8}"/></svg>`});
+}
+function visible(p){
+  const d = p.d, a = alt(d) ?? 0;
+  if (F.ground && onGround(d)) return false;
+  if (F.mil && !isMil(d)) return false;
+  if (!onGround(d) && (a < F.min || a > F.max)) return false;
+  if (onGround(d) && F.min > 0) return false;
+  if (qv && ![d.flight, d.r, d.t, d.hex, d.desc, d.ownOp].join(' ').toLowerCase().includes(qv)) return false;
+  return true;
+}
+
+// ---- data ----
+async function poll(){
+  if (busy) return; busy = true; clearTimeout(timer);
+  const c = map.getCenter().wrap(), b = map.getBounds();
+  const r = Math.max(25, Math.min(250, Math.ceil(map.getCenter().distanceTo(b.getNorthEast()) / 1852)));
+  const la = c.lat.toFixed(3), lo = c.lng.toFixed(3);
+  let list = null;
+  for (let i = 0; i < SOURCES.length && !list; i++){
+    const k = (srcIdx + i) % SOURCES.length;
+    try {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 7000);
+      const res = await fetch(SOURCES[k].url(la, lo, r), {signal:ctl.signal});
+      clearTimeout(t);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const j = await res.json();
+      list = j.ac || j.aircraft || []; srcIdx = k;
+    } catch(e){ lastErr = `${SOURCES[k].name}: ${e.message || e}`; }
+  }
+  if (list){ ingest(list); lastOk = Date.now(); lastErr = ''; }
+  status();
+  busy = false;
+  timer = setTimeout(poll, POLL_MS);
+}
+function ingest(list){
+  const now = Date.now();
+  for (const d of list){
+    if (d.lat == null || d.lon == null || !d.hex) continue;
+    let p = planes.get(d.hex);
+    if (!p){ p = {hex:d.hex, trail:[]}; planes.set(d.hex, p); }
+    p.d = d; p.lat = d.lat; p.lon = d.lon; p.last = now;
+    p.t0 = now - (d.seen_pos ?? d.seen ?? 0) * 1000;
+    const tr = p.trail, l = tr[tr.length - 1];
+    if (!l || Math.abs(l[0] - d.lat) + Math.abs(l[1] - d.lon) > 0.002){ tr.push([d.lat, d.lon]); if (tr.length > 400) tr.shift(); }
+  }
+  for (const [hex, p] of planes){
+    if (now - p.last > 60000){ if (p.m) map.removeLayer(p.m); if (p.line) map.removeLayer(p.line); planes.delete(hex); if (sel === hex) closePanel(); }
+  }
+  render();
+}
+
+// ---- drawing ----
+function render(){
+  for (const p of planes.values()){
+    const s = sel === p.hex, v = visible(p) || s;
+    if (!v){ if (p.m && map.hasLayer(p.m)) map.removeLayer(p.m); if (p.line && map.hasLayer(p.line)) map.removeLayer(p.line); continue; }
+    const key = color(p.d) + isMil(p.d) + F.hl + s + Math.round((p.d.track ?? 0) / 4) + onGround(p.d);
+    if (!p.m){
+      p.m = L.marker(pos(p), {icon:icon(p, s), keyboard:false}).on('click', e => { L.DomEvent.stop(e); select(p.hex); });
+      p.key = key;
+    } else if (p.key !== key){ p.m.setIcon(icon(p, s)); p.key = key; }
+    if (!map.hasLayer(p.m)) p.m.addTo(map);
+    p.m.setZIndexOffset(s ? 1000 : isMil(p.d) ? 500 : 0);
+    if ((F.trails || s) && p.trail.length > 0){
+      const pts = p.trail.concat([pos(p)]);
+      if (!p.line) p.line = L.polyline(pts, {weight: s ? 3 : 2, opacity:.85, interactive:false});
+      p.line.setLatLngs(pts); p.line.setStyle({color:color(p.d), weight: s ? 3 : 2});
+      if (!map.hasLayer(p.line)) p.line.addTo(map);
+    } else if (p.line && map.hasLayer(p.line)) map.removeLayer(p.line);
+  }
+  if (sel && planes.has(sel)) fillPanel(planes.get(sel));
+  results();
+}
+function status(){
+  let n = 0, m = 0;
+  for (const p of planes.values()) if (p.m && map.hasLayer(p.m)){ n++; if (isMil(p.d)) m++; }
+  const ago = lastOk ? Math.round((Date.now() - lastOk) / 1000) : null;
+  $('status').innerHTML = (lastOk ? `<b>${n}</b> aircraft · <b>${m}</b> military · ${ago}s ago · ${esc(SOURCES[srcIdx].name)}` : 'Loading aircraft…')
+    + (lastErr ? ` <span class="err">· feed error (${esc(lastErr)})</span>` : '');
+}
+setInterval(() => {
+  for (const p of planes.values()) if (p.m && map.hasLayer(p.m)) p.m.setLatLng(pos(p));
+  if (sel && planes.has(sel)){ const p = planes.get(sel); if (p.line) p.line.setLatLngs(p.trail.concat([pos(p)])); }
+  status();
+}, 1000);
+
+// ---- search ----
+function results(){
+  const box = $('results');
+  if (!qv){ box.hidden = true; return; }
+  const hits = [...planes.values()].filter(visible).slice(0, 8);
+  box.hidden = false;
+  box.innerHTML = hits.length ? hits.map(p => `<div data-hex="${esc(p.hex)}"><span><b>${esc(cs(p.d) || p.d.r || p.hex)}</b> <small>${esc(p.d.t || '')} ${esc(p.d.r || '')}</small></span><small>${onGround(p.d) ? 'ground' : esc((alt(p.d) ?? '–').toLocaleString()) + ' ft'}</small></div>`).join('')
+    : '<div><small>No match in the area shown. Zoom out or move the map.</small></div>';
+}
+$('results').addEventListener('click', e => {
+  const h = e.target.closest('[data-hex]')?.dataset.hex; if (!h) return;
+  const p = planes.get(h); qv = ''; $('q').value = ''; $('results').hidden = true;
+  select(h); if (p) map.setView(pos(p), Math.max(map.getZoom(), 9));
+});
+$('q').addEventListener('input', e => { qv = e.target.value.trim().toLowerCase(); render(); });
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter'){ const f = $('results').querySelector('[data-hex]'); if (f) f.click(); } });
+
+// ---- details panel ----
+async function getJSON(u){ const r = await fetch(u); if (r.status === 404) return null; if (!r.ok) throw new Error(r.status); return r.json(); }
+function select(hex){
+  const prev = sel; sel = hex;
+  if (prev && planes.has(prev)) planes.get(prev).key = '';
+  render(); $('panel').hidden = false; $('filters').hidden = true;
+  const p = planes.get(hex); if (p) loadExtra(p);
+}
+function closePanel(){ const prev = sel; sel = null; $('panel').hidden = true; if (prev && planes.has(prev)) planes.get(prev).key = ''; render(); }
+async function loadExtra(p){
+  const c = cs(p.d), jobs = [];
+  if (c && !(c in routes)){ routes[c] = 'loading';
+    jobs.push(getJSON('https://api.adsbdb.com/v0/callsign/' + encodeURIComponent(c)).then(j => routes[c] = j?.response?.flightroute || null).catch(() => routes[c] = 'err')); }
+  if (!(p.hex in acinfo)){ acinfo[p.hex] = 'loading';
+    jobs.push(getJSON('https://api.adsbdb.com/v0/aircraft/' + encodeURIComponent(p.hex)).then(j => acinfo[p.hex] = j?.response?.aircraft || null).catch(() => acinfo[p.hex] = null)); }
+  await Promise.all(jobs);
+  if (sel === p.hex) fillPanel(p);
+}
+function ap(a){ return a ? `<div class="ap">${esc(a.iata_code || a.icao_code)}</div><div class="city">${esc(a.municipality || a.name || '')}</div>` : '<div class="ap">?</div>'; }
+function fillPanel(p){
+  const d = p.d, c = cs(d), rt = routes[c], ac = typeof acinfo[p.hex] === 'object' ? acinfo[p.hex] : null, a = alt(d);
+  let route;
+  if (rt && typeof rt === 'object') route = `<div class="route"><div>${ap(rt.origin)}</div><div aria-hidden="true">→</div><div class="to">${ap(rt.destination)}</div></div>`;
+  else if (!c) route = '<p class="note">No flight number broadcast, so no route lookup.</p>';
+  else if (rt === 'loading' || rt === undefined) route = '<p class="note">Looking up route…</p>';
+  else route = '<p class="note">Route not in the public database (common for private, cargo and military flights).</p>';
+  const sq = d.squawk, emg = ['7500','7600','7700'].includes(sq);
+  const vr = d.baro_rate ?? d.geom_rate;
+  const rows = [
+    ['Altitude', onGround(d) ? 'On ground' : a == null ? '–' : `${a.toLocaleString()} ft · ${Math.round(a * .3048).toLocaleString()} m`],
+    ['Speed', d.gs == null ? '–' : `${Math.round(d.gs)} kt · ${Math.round(d.gs * 1.852)} km/h`],
+    ['Heading', d.track == null ? '–' : `${Math.round(d.track)}°`],
+    ['Climb', vr == null ? '–' : `${vr > 0 ? '↑' : vr < 0 ? '↓' : ''} ${Math.abs(vr).toLocaleString()} ft/min`],
+    ['Aircraft', [d.t, d.desc || (ac ? `${ac.manufacturer || ''} ${ac.type || ''}` : '')].filter(Boolean).join(' · ') || '–'],
+    ['Registration', d.r || ac?.registration || '–'],
+    ['Operator', d.ownOp || ac?.registered_owner || '–'],
+    ['Country', ac?.registered_owner_country_name || '–'],
+    ['Squawk', sq ? (emg ? `<span class="emg">${esc(sq)} emergency</span>` : esc(sq)) : '–', true],
+    ['ICAO hex', p.hex.toUpperCase()]
+  ];
+  $('panel').innerHTML = `<button class="close" id="pclose" aria-label="Close">Close</button>
+    <h2>${esc(c || d.r || p.hex.toUpperCase())}${isMil(d) ? '<span class="badge">MILITARY</span>' : ''}</h2>
+    <div class="sub">${esc(rt && typeof rt === 'object' && rt.airline ? rt.airline.name : (d.ownOp || ''))}</div>
+    ${route}
+    ${ac?.url_photo_thumbnail ? `<img src="${esc(ac.url_photo_thumbnail)}" alt="Photo of this aircraft" loading="lazy">` : ''}
+    <dl>${rows.map(([k, v, raw]) => `<dt>${k}</dt><dd>${raw ? v : esc(v)}</dd>`).join('')}</dl>
+    <a href="https://globe.adsb.lol/?icao=${encodeURIComponent(p.hex)}" target="_blank" rel="noopener">Full flight history on adsb.lol</a>`;
+  $('pclose').onclick = closePanel;
+}
+
+// ---- controls ----
+const amin = $('amin'), amax = $('amax');
+amin.value = F.min; amax.value = F.max;
+$('fhl').checked = F.hl; $('fmil').checked = F.mil; $('fground').checked = F.ground; $('ftrails').checked = F.trails;
+const upd = () => { F.min = +amin.value; F.max = +amax.value; F.hl = $('fhl').checked; F.mil = $('fmil').checked; F.ground = $('fground').checked; F.trails = $('ftrails').checked;
+  for (const p of planes.values()) p.key = ''; save(); render(); status(); };
+['amin','amax','fhl','fmil','fground','ftrails'].forEach(id => $(id).addEventListener('change', upd));
+$('fbtn').onclick = () => { const f = $('filters'); f.hidden = !f.hidden; $('fbtn').setAttribute('aria-expanded', String(!f.hidden)); $('results').hidden = true; };
+$('home').onclick = () => map.setView(HOME, 8);
+$('me').onclick = () => {
+  if (!navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition(g => {
+    const ll = [g.coords.latitude, g.coords.longitude];
+    if (!meDot) meDot = L.circleMarker(ll, {radius:7, color:'#fff', weight:2, fillColor:'#1a73e8', fillOpacity:1}).addTo(map); else meDot.setLatLng(ll);
+    map.setView(ll, 9);
+  }, () => { lastErr = 'location permission denied'; status(); });
+};
+map.on('click', () => { if (sel) closePanel(); $('filters').hidden = true; });
+let mt = null;
+map.on('moveend', () => { clearTimeout(mt); mt = setTimeout(poll, 600); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+
+poll();
+}
+</script>
+</body>
+</html>

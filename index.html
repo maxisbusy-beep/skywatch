@@ -99,7 +99,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 const HOME = [48.451, 13.191];           // Bad Griesbach im Rottal
 const POLL_MS = 8000;
 // Address of your Cloudflare relay (see worker.js). The plane feeds block direct browser access.
-const PROXY = '';
+const PROXY = 'https://skywatch-proxy.maxisbusy.workers.dev';
 const via = u => PROXY ? PROXY.replace(/\/$/, '') + '/?u=' + encodeURIComponent(u) : u;
 const SOURCES = [
   {name:'adsb.lol',        url:(la,lo,r)=>`https://api.adsb.lol/v2/lat/${la}/lon/${lo}/dist/${r}`},

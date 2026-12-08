@@ -401,7 +401,14 @@ const FAMOUS = [
   ['N44440','Jay-Z & Beyoncé','Global 7500'], ['N1089','Dwayne Johnson','Global 7500'],
   ['N900KS','Steven Spielberg','G650ER'], ['N138GL','George Lucas','G550'],
   ['N378TP','Tyler Perry','Global 7500'], ['N305DG','Floyd Mayweather','Gulfstream IV'],
-  ['N424SK','50 Cent','Citation'], ['N688JC','Jackie Chan','Legacy 650']
+  ['N424SK','50 Cent','Citation'], ['N688JC','Jackie Chan','Legacy 650'],
+  ['N887WM','Bill Gates','G650ER'], ['N194WM','Bill Gates','G650ER'],
+  ['N817GS','Larry Ellison','G650'],
+  ['N236MJ','Michael Jordan','G650ER'], ['N32MJ','Magic Johnson','Gulfstream III'],
+  ['N3250N',"Shaquille O'Neal",'Challenger 605'], ['N330RW','Russell Wilson','Gulfstream IV'],
+  ['LV-IRQ','Lionel Messi','Gulfstream V'], ['LX-GOL','Cristiano Ronaldo','Global Express XRS'],
+  ['PH-UTL','Max Verstappen','Falcon 8X'],
+  ['N517TW','Tiger Woods','G550'], ['N901SG','Sergio Garcia','Falcon 7X']
 ].map(([id, name, type]) => ({id, name, type}));
 try { const sv = JSON.parse(localStorage.getItem('skywatch-famous') || '{}'); for (const f of FAMOUS) Object.assign(f, sv[f.id] || {}); } catch(e) {}
 const saveFamous = () => { try { const o = {}; for (const f of FAMOUS) o[f.id] = {hex:f.hex, state:f.state, lastSeen:f.lastSeen, alt:f.alt, lat:f.lat, lon:f.lon, init:f.init}; localStorage.setItem('skywatch-famous', JSON.stringify(o)); } catch(e) {} };

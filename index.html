@@ -383,10 +383,23 @@ function wStatus(e){
   if (e.lastSeen) return `<div class="ws">Not transmitting · last seen ${ago(e.lastSeen)}</div>`;
   return `<div class="ws">${e.init ? 'Not seen since you added it' : 'Checking…'}</div>`;
 }
+const SUGGEST = [
+  ['N628TS','Elon Musk G650ER'],['N8628','Elon Musk G800'],
+  ['N11AF','Jeff Bezos G700'],['N756LB','Jeff Bezos G650ER'],
+  ['3ea12c','German govt A350 Konrad Adenauer'],
+  ['adfdf8','Air Force One 28000'],['adfdf9','Air Force One 29000'],
+  ['73-1676','Doomsday plane E-4B'],
+  ['LX-N90442','NATO AWACS 442'],['LX-N90443','NATO AWACS 443'],['LX-N90444','NATO AWACS 444'],['LX-N90450','NATO AWACS 450'],
+  ['F-GXLG','BelugaXL 1'],['F-GXLH','BelugaXL 2'],['F-GXLI','BelugaXL 3'],['F-GXLJ','BelugaXL 4'],['F-GXLN','BelugaXL 5'],['F-GXLO','BelugaXL 6']
+].map(([id, name]) => ({id:/^[0-9a-f]{6}$/i.test(id) ? id.toLowerCase() : id, name}));
+function addWatch(id, name){ if (!W.some(e => e.id === id)) W.push({id, name}); }
 function renderWatch(){
   $('wlist').innerHTML = W.length ? W.map((e, i) => `<div class="wrow"><div><b>${esc(e.name || e.id)}</b> <small>${esc(e.id)}</small>${wStatus(e)}</div>
     <button data-show="${i}" ${e.lat == null ? 'disabled' : ''}>Show</button><button data-del="${i}" aria-label="Remove ${esc(e.name || e.id)}">Remove</button></div>`).join('')
     : '<p class="note">Nothing watched yet. Add a tail number above, or tap a plane and choose "Add to watchlist".</p>';
+  const left = SUGGEST.filter(x => !W.some(e => e.id === x.id));
+  if (left.length) $('wlist').innerHTML += `<div class="whead" style="margin-top:12px"><b>Suggestions</b><button data-all="1">Add all</button></div>`
+    + left.map(x => `<div class="wrow"><div><b>${esc(x.name)}</b> <small>${esc(x.id)}</small></div><span></span><button data-sug="${esc(x.id)}">Add</button></div>`).join('');
 }
 function focusWatch(e){
   $('watch').hidden = true;
@@ -446,6 +459,10 @@ $('wform').addEventListener('submit', ev => {
 $('wlist').addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b) return;
   if (b.dataset.show != null) focusWatch(W[+b.dataset.show]);
+  if (b.dataset.sug != null || b.dataset.all != null){
+    for (const x of SUGGEST) if (b.dataset.all != null || x.id === b.dataset.sug) addWatch(x.id, x.name);
+    saveW(); renderWatch(); wBusy = false; pollWatch(); return;
+  }
   if (b.dataset.del != null){
     const [e] = W.splice(+b.dataset.del, 1);
     for (const p of planes.values()) if (p.hex === e.hex || (p.d.r || '').toUpperCase() === e.id){ p.w = null; p.key = ''; }

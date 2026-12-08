@@ -9,6 +9,7 @@
 :root{--panel:rgba(255,255,255,.94);--ink:#15171a;--mute:#5d636c;--line:rgba(0,0,0,.12);--acc:#ff4f00;--mil:#ff2d2d;--chip:#eef0f3}
 @media(prefers-color-scheme:dark){:root{--panel:rgba(27,30,36,.94);--ink:#e9ebee;--mute:#9aa1ab;--line:rgba(255,255,255,.14);--chip:#2a2e36}}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{margin:0;height:100%;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink)}
 #map{position:fixed;inset:0;background:#aab}
 .card{background:var(--panel);backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.18)}
@@ -53,7 +54,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 @media(prefers-color-scheme:dark){.leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}}
 @media(max-width:700px){
  #panel{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:52vh}
- #status{bottom:34px;right:70px}
+ #status{bottom:34px;right:70px;font-size:12px}
+ #filters{padding:10px 12px;gap:8px;font-size:14px;max-height:60vh;overflow:auto}
+ #filters .row{gap:6px 14px}
  .bar button.opt{padding:0 9px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -88,6 +91,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
     <div class="ticks"><span>ground</span><span>10k</span><span>20k</span><span>30k</span><span>40k+ ft</span></div>
   </div>
   <div class="note">Trails build up while the page is open. Routes come from a free public database and can be missing or out of date.</div>
+  <button id="fdone">Done</button>
 </div>
 
 <div id="status" class="card">Loading aircraft…</div>
@@ -313,6 +317,7 @@ const upd = () => { F.min = +amin.value; F.max = +amax.value; F.hl = $('fhl').ch
   for (const p of planes.values()) p.key = ''; save(); render(); status(); };
 ['amin','amax','fhl','fmil','fground','ftrails'].forEach(id => $(id).addEventListener('change', upd));
 $('fbtn').onclick = () => { const f = $('filters'); f.hidden = !f.hidden; $('fbtn').setAttribute('aria-expanded', String(!f.hidden)); $('results').hidden = true; };
+$('fdone').onclick = () => { $('filters').hidden = true; $('fbtn').setAttribute('aria-expanded', 'false'); };
 $('home').onclick = () => map.setView(HOME, 8);
 $('me').onclick = () => {
   if (!navigator.geolocation) return;
